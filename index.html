@@ -1,0 +1,762 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Himurim Multi-Game Platform</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        themeBronze: '#CD7F32',
+                        themeSilver: '#C0C0C0',
+                        themeGold: '#FFD700',
+                        themePlatinum: '#E5E4E2',
+                        themeRuby: '#E0115F',
+                        themeEmerald: '#50C878',
+                        themeDiamond: '#B9F2FF'
+                    }
+                }
+            }
+        }
+    </script>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body class="bg-gray-950 text-white font-sans overflow-x-hidden transition-colors duration-500">
+    <div id="root"></div>
+
+    <!-- React and ReactDOM -->
+    <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+    
+    <!-- Babel for JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- Framer Motion -->
+    <script src="https://unpkg.com/framer-motion@10.15.1/dist/framer-motion.js"></script>
+    
+    <!-- Matter.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <!-- Application Code -->
+    <script type="text/babel">
+const { useState, useEffect, useRef, useCallback, createContext, useContext } = window.React;
+
+const RANKS = [
+  { name: "Diamond", threshold: 20000000, color: "#B9F2FF" },
+  { name: "Emerald", threshold: 5000000, color: "#50C878" },
+  { name: "Ruby", threshold: 1000000, color: "#E0115F" },
+  { name: "Platinum", threshold: 250000, color: "#E5E4E2" },
+  { name: "Gold", threshold: 50000, color: "#FFD700" },
+  { name: "Silver", threshold: 10000, color: "#C0C0C0" },
+  { name: "Bronze", threshold: 0, color: "#CD7F32" }
+];
+
+const getRank = (bal) => RANKS.find(r => bal >= r.threshold) || RANKS[RANKS.length - 1];
+
+const GameContext = createContext();
+
+const UI_ICONS = {
+  heart: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="#E0115F" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>`
+};
+
+const BankruptModal = ({ onReset }) => (
+    <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50">
+        <div className="bg-gray-900 border border-red-500 p-8 rounded-xl text-center max-w-sm">
+            <h2 className="text-3xl font-bold text-red-500 mb-4">TOTAL BANKRUPTCY</h2>
+            <p className="text-gray-300 mb-6">You have lost all your lives. Your balance has been reset to $1,000, and you have been demoted back to Bronze.</p>
+            <button onClick={onReset} className="px-6 py-2 bg-red-600 hover:bg-red-700 rounded font-bold text-white transition">Accept Fate</button>
+        </div>
+    </div>
+);
+
+
+
+// ------------ Snake Mines Game ------------
+const SnakeMines = () => {
+    const { balance, updateBalance, setGame } = useContext(GameContext);
+    const canvasRef = useRef(null);
+    const [wager, setWager] = useState(100);
+    const [difficulty, setDifficulty] = useState({ name: 'Medium', mineProb: 0.25, mult: 1.5 });
+    const diffMap = [
+        { name: 'Low', mineProb: 0.10, mult: 1.1 },
+        { name: 'Medium', mineProb: 0.25, mult: 1.5 },
+        { name: 'High', mineProb: 0.45, mult: 3.0 },
+        { name: 'Extreme', mineProb: 0.60, mult: 10.0 }
+    ];
+
+    const [gameState, setGameState] = useState('setup');
+    const [bank, setBank] = useState(0);
+    const [multiplier, setMultiplier] = useState(1.0);
+    
+    // Non-React state for the engine loop to prevent closure bugs
+    const engineRef = useRef({
+        gridSize: 20,
+        snake: [[10, 10]],
+        dir: [0, -1],
+        blocks: [],
+        shake: 0,
+        flash: 0,
+        bank: 0,
+        mult: 1.0
+    });
+
+    // Handle Keyboard safely
+    useEffect(() => {
+        const hd = (e) => {
+            if (gameState !== 'playing') return;
+            const engine = engineRef.current;
+            switch(e.key.toLowerCase()) {
+                case 'w': case 'arrowup': if(engine.dir[1] !== 1) engine.dir = [0, -1]; break;
+                case 's': case 'arrowdown': if(engine.dir[1] !== -1) engine.dir = [0, 1]; break;
+                case 'a': case 'arrowleft': if(engine.dir[0] !== 1) engine.dir = [-1, 0]; break;
+                case 'd': case 'arrowright': if(engine.dir[0] !== -1) engine.dir = [1, 0]; break;
+                case ' ': // Cashout
+                    cashOutRef.current();
+                    break;
+            }
+        };
+        window.addEventListener('keydown', hd);
+        return () => window.removeEventListener('keydown', hd);
+    }, [gameState]);
+
+    const cashOutRef = useRef(() => {});
+    cashOutRef.current = () => {
+        if (gameState !== 'playing') return;
+        setGameState('ended');
+        updateBalance(engineRef.current.bank);
+        setBank(engineRef.current.bank);
+    };
+
+    const generateBlock = (engine) => {
+        let empty = false;
+        let rx, ry;
+        while (!empty) {
+            rx = Math.floor(Math.random() * engine.gridSize);
+            ry = Math.floor(Math.random() * engine.gridSize);
+            empty = !engine.snake.some(s => s[0] === rx && s[1] === ry) && !engine.blocks.some(b => b.x === rx && b.y === ry);
+        }
+        const isMine = Math.random() < difficulty.mineProb;
+        engine.blocks.push({ x: rx, y: ry, isMine, revealed: false });
+    };
+
+    const startGame = () => {
+        if (wager > balance || wager <= 0) return alert("Invalid Wager");
+        updateBalance(-wager);
+        const engine = engineRef.current;
+        engine.snake = [[10, 10]];
+        engine.dir = [0, -1];
+        engine.blocks = [];
+        engine.shake = 0;
+        engine.flash = 0;
+        engine.bank = wager;
+        engine.mult = 1.0;
+        setBank(wager);
+        setMultiplier(1.0);
+        setGameState('playing');
+        
+        generateBlock(engine);
+        generateBlock(engine);
+    };
+
+    useEffect(() => {
+        if (gameState !== 'playing') return;
+        const canvas = canvasRef.current;
+        const ctx = canvas.getContext('2d');
+        const engine = engineRef.current;
+        
+        let lastTick = performance.now();
+        const tickRate = 120; // faster movement
+
+        const die = () => {
+             engine.flash = 1.0;
+             engine.shake = 15;
+             setTimeout(() => {
+                 setBank(0);
+                 setGameState('ended');
+             }, 800); // 800ms of shake before death screen
+        };
+
+        let reqId;
+        const loop = (time) => {
+            reqId = requestAnimationFrame(loop);
+            
+            // Movement tick
+            if (engine.flash === 0 && time - lastTick > tickRate) {
+                lastTick = time;
+                let head = [...engine.snake[0]];
+                head[0] += engine.dir[0];
+                head[1] += engine.dir[1];
+                
+                // Death walls
+                if (head[0] < 0 || head[0] >= engine.gridSize || head[1] < 0 || head[1] >= engine.gridSize) return die();
+                // Death self
+                if (engine.snake.some(s => s[0]===head[0] && s[1]===head[1])) return die();
+
+                let hitBlockIdx = engine.blocks.findIndex(b => b.x === head[0] && b.y === head[1]);
+                let hitBlock = hitBlockIdx >= 0 ? engine.blocks[hitBlockIdx] : null;
+
+                if (hitBlock) {
+                    hitBlock.revealed = true;
+                    if (hitBlock.isMine) {
+                        engine.snake.unshift(head);
+                        return die();
+                    } else {
+                        engine.snake.unshift(head); // grow
+                        engine.blocks.splice(hitBlockIdx, 1);
+                        engine.mult *= difficulty.mult;
+                        engine.bank *= difficulty.mult;
+                        setMultiplier(engine.mult);
+                        setBank(engine.bank);
+                        generateBlock(engine);
+                        generateBlock(engine);
+                    }
+                } else {
+                    engine.snake.unshift(head);
+                    engine.snake.pop(); // not growing
+                }
+            }
+
+            // Draw
+            ctx.fillStyle = '#0a0a0a';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Shakes
+            if (engine.shake > 0) {
+                 ctx.save();
+                 ctx.translate((Math.random() - 0.5) * engine.shake, (Math.random() - 0.5) * engine.shake);
+                 engine.shake *= 0.9;
+                 if (engine.shake < 0.5) engine.shake = 0;
+            }
+
+            const cellW = canvas.width / engine.gridSize;
+            const cellH = canvas.height / engine.gridSize;
+
+            // Draw grid lines
+            ctx.strokeStyle = '#1f2937';
+            ctx.lineWidth = 1;
+            for(let i=0; i<=engine.gridSize; i++) {
+                ctx.beginPath(); ctx.moveTo(i*cellW, 0); ctx.lineTo(i*cellW, canvas.height); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(0, i*cellH); ctx.lineTo(canvas.width, i*cellH); ctx.stroke();
+            }
+
+            // Draw blocks
+            engine.blocks.forEach(b => {
+                if (b.revealed) {
+                    if (b.isMine) {
+                        ctx.fillStyle = '#ef4444'; // Red bomb
+                        ctx.beginPath();
+                        ctx.arc(b.x*cellW + cellW/2, b.y*cellH + cellH/2, cellW*0.4, 0, Math.PI*2);
+                        ctx.fill();
+                    }
+                } else {
+                    ctx.fillStyle = '#facc15'; // Yellow question mark
+                    ctx.fillRect(b.x*cellW + 2, b.y*cellH + 2, cellW - 4, cellH - 4);
+                    ctx.fillStyle = '#0a0a0a';
+                    ctx.font = 'bold 16px monospace';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText('?', b.x*cellW + cellW/2, b.y*cellH + cellH/2 + 1);
+                }
+            });
+
+            // Draw Snake
+            engine.snake.forEach((s, idx) => {
+                ctx.fillStyle = idx === 0 ? '#10b981' : '#059669'; // Neon green
+                if(engine.flash > 0 && Math.floor(time / 100) % 2 === 0) ctx.fillStyle = '#ef4444'; // Flash red on death
+                ctx.shadowColor = ctx.fillStyle;
+                ctx.shadowBlur = 10;
+                ctx.fillRect(s[0]*cellW + 1, s[1]*cellH + 1, cellW - 2, cellH - 2);
+                ctx.shadowBlur = 0; // reset
+            });
+
+            // Death Flash Overlay
+            if (engine.flash > 0) {
+                 ctx.fillStyle = `rgba(239, 68, 68, ${engine.flash * 0.5})`;
+                 ctx.fillRect(0, 0, canvas.width, canvas.height);
+                 engine.flash -= 0.02;
+                 if (engine.flash < 0) engine.flash = 0;
+            }
+
+            if (engine.shake > 0) ctx.restore();
+        };
+        reqId = requestAnimationFrame(loop);
+        return () => cancelAnimationFrame(reqId);
+    }, [gameState, difficulty]);
+
+
+    return (
+        <div className="w-full max-w-5xl mx-auto flex flex-col items-center">
+            <h2 className="text-4xl font-bold mb-8 uppercase tracking-widest rank-text text-center text-green-400">Snake Mines</h2>
+            
+            <div className="flex w-full flex-col md:flex-row gap-8">
+                {/* Left Dashboard */}
+                <div className="w-full md:w-1/3 bg-gray-900 border border-gray-700 p-6 rounded-xl flex flex-col">
+                    <h3 className="text-xl font-bold mb-4 border-b border-gray-700 pb-2 text-gray-300">DASHBOARD</h3>
+                    
+                    {gameState === 'setup' ? (
+                        <div className="flex flex-col space-y-4 flex-grow">
+                            <div className="flex flex-col">
+                                <label className="text-xs text-gray-400 mb-1">Bet Amount ($)</label>
+                                <input type="number" className="bg-gray-800 text-xl font-mono p-3 rounded border border-gray-600 focus:border-green-500 focus:outline-none transition-colors" value={wager} onChange={e=>setWager(Number(e.target.value))} />
+                            </div>
+                            <div className="flex flex-col">
+                                <label className="text-xs text-gray-400 mb-1">Risk Protocol</label>
+                                <select className="bg-gray-800 text-lg p-3 rounded border border-gray-600 focus:border-green-500 focus:outline-none transition-colors" onChange={(e) => setDifficulty(diffMap.find(d => d.name === e.target.value))} value={difficulty.name}>
+                                    {diffMap.map(d => <option key={d.name} value={d.name}>{d.name} (x{d.mult})</option>)}
+                                </select>
+                            </div>
+                            <div className="mt-auto pt-4">
+                               <button onClick={startGame} className="w-full bg-green-600 hover:bg-green-500 transition-colors py-4 rounded font-black text-xl shadow-[0_0_15px_rgba(22,163,74,0.5)]">PLACE BET</button>
+                               <button onClick={() => setGame(null)} className="w-full text-gray-400 hover:text-gray-200 py-3 mt-2">Return to Hub</button>
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="flex flex-col space-y-4 flex-grow">
+                            <div className="bg-gray-950 p-4 rounded border border-gray-800 text-center relative overflow-hidden">
+                                <div className="text-xs text-gray-500 mb-1">TOTAL PAYOUT</div>
+                                <div className="text-4xl font-mono font-black text-white">${bank.toFixed(2)}</div>
+                                <div className="absolute inset-0 border-2 border-green-500 opacity-20 animate-pulse pointer-events-none"></div>
+                            </div>
+                            <div className="bg-gray-950 p-4 rounded border border-gray-800 text-center">
+                                <div className="text-xs text-gray-500 mb-1">CURRENT MULTIPLIER</div>
+                                <div className="text-2xl font-mono font-bold text-green-400">{multiplier.toFixed(2)}x</div>
+                            </div>
+                            
+                            <div className="mt-auto pt-4">
+                                {gameState === 'playing' ? (
+                                    <button onClick={()=>cashOutRef.current()} className="w-full bg-blue-600 hover:bg-blue-500 transition-colors py-4 rounded font-black text-xl shadow-[0_0_15px_rgba(37,99,235,0.5)] flex flex-col items-center">
+                                        <span>CASH OUT</span>
+                                        <span className="text-xs opacity-70 font-normal">Press Spacebar</span>
+                                    </button>
+                                ) : (
+                                    <>
+                                       <button onClick={()=>setGameState('setup')} className="w-full bg-gray-700 hover:bg-gray-600 py-4 rounded font-black mb-2">New Round</button>
+                                       <button onClick={() => setGame(null)} className="w-full text-gray-400 hover:text-gray-200 py-2">Return to Hub</button>
+                                    </>
+                                )}
+                            </div>
+                        </div>
+                    )}
+                </div>
+
+                {/* Game Grid Box */}
+                <div className="w-full md:w-2/3 flex items-center justify-center">
+                    <div className="relative border border-gray-700 rounded-xl bg-gray-950 shadow-2xl overflow-hidden p-2" style={{ backgroundColor: '#050505' }}>
+                        <canvas ref={canvasRef} width="500" height="500" className="bg-black rounded-lg block" style={{ imageRendering: 'pixelated' }}></canvas>
+                        
+                        {gameState === 'ended' && bank === 0 && (
+                            <div className="absolute inset-0 bg-red-900/40 flex flex-col items-center justify-center backdrop-blur-sm z-10 transition-all duration-500">
+                                <div className="text-6xl font-black text-red-500 mb-2 drop-shadow-[0_0_15px_rgba(239,68,68,1)]">BUSTED</div>
+                                <div className="text-xl font-bold bg-black px-4 py-2 rounded text-white">- ${wager.toFixed(2)}</div>
+                            </div>
+                        )}
+                        
+                        {gameState === 'ended' && bank > 0 && (
+                            <div className="absolute inset-0 bg-green-900/40 flex flex-col items-center justify-center backdrop-blur-sm z-10 transition-all duration-500">
+                                <div className="text-5xl font-black text-green-400 mb-2 drop-shadow-[0_0_15px_rgba(74,222,128,1)]">CASHED OUT</div>
+                                <div className="text-3xl font-mono font-bold bg-black px-6 py-3 rounded border border-green-500 text-white">+ ${bank.toFixed(2)}</div>
+                            </div>
+                        )}
+
+                        {gameState === 'setup' && (
+                             <div className="absolute inset-0 flex items-center justify-center backdrop-blur bg-black/50 z-10">
+                                 <div className="text-3xl font-black text-gray-600 tracking-widest">AWAITING WAGER</div>
+                             </div>
+                        )}
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+};
+
+// ------------ Peg Drop (Plinko) ------------
+const PegDrop = () => {
+    const { balance, updateBalance, setGame, rank } = useContext(GameContext);
+    const [wager, setWager] = useState(10);
+    const [mode, setMode] = useState('Extreme');
+    const [autoDrop, setAutoDrop] = useState(false);
+    
+    const sceneRef = useRef(null);
+    const engineRef = useRef(null);
+    const renderRef = useRef(null);
+    
+    // Punishing 15-slot arrays - Center is highly lossy
+    const MODES = {
+        'Easy': { mults: [2.5, 1.5, 0.6, 0.3, 0.2, 0.1, 0.1, 0.1, 0.1, 0.1, 0.2, 0.3, 0.6, 1.5, 2.5] },
+        'Medium': { mults: [6, 2, 0.5, 0.2, 0.1, 0, 0, 0, 0, 0, 0.1, 0.2, 0.5, 2, 6] },
+        'Hard': { mults: [18, 3, 0.2, 0.1, 0, 0, 0, 0, 0, 0, 0, 0.1, 0.2, 3, 18] },
+        'Extreme': { mults: [35, 1.5, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.1, 1.5, 35] }
+    };
+
+    const playSound = (type, mult = 0) => {
+        try {
+            const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain); gain.connect(audioCtx.destination);
+            
+            if (type === 'plink') {
+                osc.frequency.setValueAtTime(400 + Math.random()*200, audioCtx.currentTime);
+                osc.type = 'sine';
+                gain.gain.setValueAtTime(0.015, audioCtx.currentTime); 
+                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.05);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.05);
+            } else if (type === 'win') {
+                osc.frequency.setValueAtTime(400 + (mult * 50), audioCtx.currentTime);
+                osc.type = 'triangle';
+                gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.5);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.5);
+            }
+        } catch(e) {}
+    };
+
+    // Rebuild Board when mode changes
+    useEffect(() => {
+        const { Engine, Render, Runner, Bodies, Composite, Events } = Matter;
+        if(engineRef.current) {
+             Render.stop(renderRef.current);
+             Engine.clear(engineRef.current);
+             if (renderRef.current.canvas) renderRef.current.canvas.remove();
+        }
+
+        const engine = Engine.create();
+        engine.timing.timeScale = 1.0; 
+        engineRef.current = engine;
+        engine.world.gravity.y = 1.2; 
+        
+        const render = Render.create({
+            element: sceneRef.current,
+            engine: engine,
+            options: {
+                width: 800,
+                height: 600, 
+                wireframes: false,
+                background: 'transparent',
+                pixelRatio: window.devicePixelRatio
+            }
+        });
+        renderRef.current = render;
+
+        const rows = 16;
+        const { mults } = MODES[mode];
+        const gapX = 800 / (rows + 2);
+        const gapY = (600 - 150) / rows; 
+        const pegRadius = Math.max(3, gapX * 0.15);
+        
+        const pegs = [];
+        for (let i = 1; i < rows; i++) {
+            for (let j = 0; j <= i; j++) {
+                let x = 400 + (j * gapX) - (i * gapX / 2);
+                let y = 60 + (i * gapY);
+                pegs.push(Bodies.circle(x, y, pegRadius, { 
+                    isStatic: true,
+                    restitution: 0.2 + (Math.random() * 0.1), 
+                    friction: 0.005,
+                    render: { fillStyle: '#374151' },
+                    label: 'peg'
+                }));
+            }
+        }
+
+        // Bins & Walls
+        const bins = [];
+        const floorY = 60 + (rows * gapY) + 30;
+        
+        // Exactly 16 separator walls defining precisely 15 internal bins aligned between the bottom pegs
+        for (let w = 0; w <= rows - 1; w++) {
+            let wallX = 400 + (w - 7.5) * gapX;
+            bins.push(Bodies.rectangle(wallX, floorY + 20, Math.max(2, gapX*0.1), 80, { isStatic: true, render: { fillStyle: '#1f2937' } }));
+        }
+
+        // Exactly 15 internal sensor regions positioned perfectly in the center of the walls
+        for (let k = 0; k <= rows - 2; k++) {
+            let sensorX = 400 + (k - 7) * gapX;
+            let multVal = mults[k];
+            let sensor = Bodies.rectangle(sensorX, floorY + 30, gapX - 4, 30, {
+                isStatic: true,
+                isSensor: true,
+                label: `slot_${multVal}`,
+                render: { fillStyle: multVal >= 1 ? `rgba(16, 185, 129, ${Math.min(0.5, multVal/10)})` : 'rgba(239, 68, 68, 0.15)' }
+            });
+            bins.push(sensor);
+        }
+
+        // Precision glass guard rails pushed exactly against outermost pegs to prevent lateral spillage
+        pegs.push(Bodies.rectangle(400 - 7.5*gapX - 10, 300, 20, 700, { isStatic: true, render: { fillStyle: 'rgba(255,255,255,0.03)' } }));
+        pegs.push(Bodies.rectangle(400 + 7.5*gapX + 10, 300, 20, 700, { isStatic: true, render: { fillStyle: 'rgba(255,255,255,0.03)' } }));
+
+        Composite.add(engine.world, [...pegs, ...bins]);
+
+        // Collision Events
+        Events.on(engine, 'collisionStart', (event) => {
+            const pairs = event.pairs;
+            pairs.forEach(pair => {
+                const bodyA = pair.bodyA;
+                const bodyB = pair.bodyB;
+                
+                if (bodyA.label === 'peg' || bodyB.label === 'peg') {
+                    playSound('plink');
+                    let pegBody = bodyA.label === 'peg' ? bodyA : bodyB;
+                    pegBody.render.fillStyle = rank.color;
+                    setTimeout(() => { pegBody.render.fillStyle = '#374151'; }, 100);
+                }
+
+                if (bodyA.label.startsWith('slot_') || bodyB.label.startsWith('slot_')) {
+                    const slot = bodyA.label.startsWith('slot_') ? bodyA : bodyB;
+                    const ball = bodyA.label === 'ball' ? bodyA : (bodyB.label === 'ball' ? bodyB : null);
+                    
+                    if (ball && !ball.processed) {
+                        ball.processed = true;
+                        const mult = parseFloat(slot.label.split('_')[1]);
+                        
+                        playSound('win', mult);
+                        updateBalance(ball.wagerValue * mult);
+                        
+                        setTimeout(() => Composite.remove(engine.world, ball), 60);
+                        
+                        let oldColor = slot.render.fillStyle;
+                        slot.render.fillStyle = '#ffffff';
+                        setTimeout(() => { slot.render.fillStyle = oldColor; }, 150);
+                    }
+                }
+            });
+        });
+
+        Render.run(render);
+        const runner = Runner.create();
+        Runner.run(runner, engine);
+
+        return () => {
+            Render.stop(render);
+            Runner.stop(runner);
+        };
+    }, [mode, rank]);
+
+    const dropBall = (cost = wager) => {
+        if (cost > balance) {
+             setAutoDrop(false);
+             return alert("Insufficient Balance!");
+        }
+        updateBalance(-cost);
+        const engine = engineRef.current;
+        const rows = 16;
+        const gapX = 800 / (rows + 2);
+        const ballRadius = Math.max(3, gapX * 0.15);
+        
+        // Locked center drop strictly forces statistical bell-curve making 1000x legitimately rare and difficult
+        const ball = Matter.Bodies.circle(400 + (Math.random()*16-8), -40, ballRadius, {
+            restitution: 0.25,
+            friction: 0.005,
+            frictionAir: 0.015,
+            density: 0.1,
+            label: 'ball',
+            render: { fillStyle: rank.color, strokeStyle: '#ffffff', lineWidth: 1 }
+        });
+        ball.wagerValue = cost;
+        Matter.Composite.add(engine.world, ball);
+    };
+
+    useEffect(() => {
+        let interval;
+        if (autoDrop) {
+             interval = setInterval(() => {
+                 dropBall(wager);
+             }, 250); 
+        }
+        return () => clearInterval(interval);
+    }, [autoDrop, balance, wager, mode]);
+
+    return (
+        <div className="w-full max-w-6xl mx-auto flex flex-col items-center">
+             <div className="flex justify-between w-full mb-6 items-center bg-gray-900 border rank-border border-b-2 p-6 rounded-lg shadow-xl shrink-0">
+                 <div className="flex space-x-6 items-center">
+                     <button onClick={()=>{setAutoDrop(false); setGame(null);}} className="text-gray-400 font-bold hover:text-white transition">← Hub</button>
+                     <h2 className="text-3xl font-black uppercase tracking-widest rank-text">Peg Drop</h2>
+                 </div>
+                 
+                 <div className="flex space-x-4 items-center">
+                     <div className="bg-black px-4 py-2 rounded-lg border border-gray-700">
+                         <div className="text-xs text-gray-500">CURRENT BANK</div>
+                         <div className="text-2xl font-mono font-bold text-white">${balance.toFixed(2)}</div>
+                     </div>
+                 </div>
+             </div>
+
+             <div className="flex w-full flex-col md:flex-row gap-6">
+                  {/* Controls */}
+                  <div className="w-full md:w-1/3 xl:w-1/4 flex flex-col gap-4">
+                      <div className="bg-gray-900 border border-gray-700 p-6 rounded-xl flex flex-col shadow-lg shrink-0">
+                           <div className="flex flex-col mb-6">
+                               <label className="text-xs text-gray-400 mb-1 font-bold">BALL COST ($)</label>
+                               <input type="number" className="bg-black text-xl font-mono p-3 rounded border border-gray-600 focus:outline-none transition-colors" value={wager} onChange={e=>setWager(Number(e.target.value))} disabled={autoDrop} />
+                           </div>
+
+                           <div className="flex flex-col mb-8">
+                               <label className="text-xs text-gray-400 mb-1 font-bold">RISK PROTOCOL</label>
+                               <select className="bg-black text-lg p-3 rounded border border-gray-600 focus:outline-none transition-colors uppercase font-bold text-purple-400" onChange={(e) => {setMode(e.target.value); setAutoDrop(false);}} value={mode} disabled={autoDrop}>
+                                   {Object.keys(MODES).map(m => <option key={m} value={m}>{m} Risk</option>)}
+                               </select>
+                           </div>
+
+                           <button onClick={()=>dropBall(wager)} className="w-full bg-purple-700 hover:bg-purple-600 transition-colors py-4 rounded font-black text-xl shadow-[0_0_15px_rgba(126,34,206,0.5)] mb-4" disabled={autoDrop}>
+                               DROP 1 BALL
+                           </button>
+
+                           <button onClick={()=>setAutoDrop(!autoDrop)} className={`w-full transition-colors py-4 rounded font-black text-xl shadow-lg border-2 ${autoDrop ? 'bg-red-600 hover:bg-red-500 border-red-400' : 'bg-gray-800 hover:bg-gray-700 border-gray-600'}`}>
+                               {autoDrop ? 'STOP AUTO' : 'AUTO-DROP'}
+                           </button>
+                      </div>
+                  </div>
+
+                  {/* Physics Board Container - Responsive viewport height scaling */}
+                  <div className="w-full md:w-2/3 xl:w-3/4 flex items-center justify-center bg-gray-900 rounded-xl p-4 border border-gray-800">
+                       <div className="relative flex items-center justify-center w-full h-[55vh] min-h-[400px] max-h-[700px] bg-[#050505] rounded-xl border border-gray-800 overflow-hidden shadow-[0_0_50px_rgba(0,0,0,0.8)]">
+                                                     <div className="relative w-full h-full flex items-center justify-center" style={{ maxWidth: 'calc(4/3 * 100vh)', height: '100%' }}>
+                               <div ref={sceneRef} className="absolute inset-0 flex items-center justify-center [&>canvas]:max-w-full [&>canvas]:max-h-full [&>canvas]:w-full [&>canvas]:h-full [&>canvas]:object-contain" />
+                               
+                               {/* HTML Multiplier Overlay dynamically aligned to exact 11 sensor array */}
+                               <div className="absolute left-0 right-0 bottom-[10%] flex h-8 z-10 pointer-events-none mix-blend-screen scale-90 sm:scale-100">
+                                   {MODES[mode].mults.map((m, i) => {
+                                        const rows = 16;
+                                        const gapX = 800 / (rows + 2);
+                                        const leftPercent = ((400 + (i - 7) * gapX) / 800) * 100;
+                                        const widthPercent = (gapX / 800) * 100;
+                                        return (
+                                            <div key={i} className="absolute flex items-center justify-center text-[7px] md:text-[10px] font-bold drop-shadow-md tracking-tighter" 
+                                                 style={{ left: `calc(${leftPercent}% - ${widthPercent / 2}%)`, width: `${widthPercent}%`, color: m>=1 ? '#4ade80' : '#f87171' }}>
+                                                {m}x
+                                            </div>
+                                        );
+                                   })}
+                               </div>
+                           </div>
+                       </div>
+                  </div>
+             </div>
+        </div>
+    );
+};
+
+
+// ------------ Hub ------------
+const Hub = () => {
+    const { balance, lives, rank, setGame } = useContext(GameContext);
+
+    return (
+        <div className="w-full max-w-6xl mx-auto flex flex-col items-center justify-center p-8">
+            <header className="w-full flex justify-between items-center mb-16 p-6 bg-gray-900 border rank-border border-2 rounded-xl shadow-2xl">
+                 <div>
+                     <h1 className="text-3xl font-black tracking-tighter">Himurim</h1>
+                     <div className="text-gray-400 text-sm mt-1">Acct: ID_489X_USR</div>
+                 </div>
+                 
+                 <div className="flex flex-col items-center">
+                     <div className="text-5xl font-mono font-black tracking-tight rank-text">${balance.toFixed(2).toLocaleString()}</div>
+                     <div className="uppercase tracking-widest text-sm font-bold text-gray-500 mt-1" style={{color: rank.color}}>{rank.name} TIER</div>
+                 </div>
+
+                 <div className="flex space-x-1">
+                     {[...Array(3)].map((_, i) => (
+                         <div key={i} dangerouslySetInnerHTML={{__html: UI_ICONS.heart}} style={{ opacity: i < lives ? 1 : 0.3, filter: i < lives ? 'drop-shadow(0 0 5px #E0115F)' : '' }} />
+                     ))}
+                 </div>
+            </header>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-8 w-full max-w-4xl mx-auto">
+                <div onClick={()=>setGame('snake')} className="game-card cursor-pointer bg-gray-900 border border-gray-700 p-6 rounded-xl flex flex-col items-center hover:border-gray-500">
+                    <div className="w-full h-40 bg-gray-800 rounded mb-4 flex items-center justify-center p-4">
+                        <div className="w-full h-full grid grid-cols-5 grid-rows-4 gap-1 opacity-60">
+                             <div className="col-start-2 row-start-2 bg-green-500 w-full h-full"></div>
+                             <div className="col-start-3 row-start-2 bg-green-400 w-full h-full"></div>
+                             <div className="col-start-4 row-start-2 bg-green-400 w-full h-full"></div>
+                             <div className="col-start-4 row-start-3 bg-red-600 w-full h-full flex items-center justify-center font-bold text-xs">M</div>
+                        </div>
+                    </div>
+                    <h3 className="text-2xl font-bold uppercase w-full text-center">Snake Mines</h3>
+                    <p className="text-gray-400 text-sm text-center mt-2">High Stakes Grid Survival</p>
+                </div>
+
+                <div onClick={()=>setGame('pegdrop')} className="game-card cursor-pointer bg-gray-900 border border-gray-700 p-6 rounded-xl flex flex-col items-center hover:border-gray-500">
+                    <div className="w-full h-40 bg-gray-800 rounded mb-4 flex flex-col items-center justify-end relative pb-4 overflow-hidden">
+                        {[...Array(5)].map((_, r) => (
+                             <div key={r} className="flex space-x-2 mb-2 justify-center opacity-40">
+                                 {[...Array(r+1)].map((_, p) => <div key={p} className="w-2 h-2 rounded-full bg-white"></div>)}
+                             </div>
+                        ))}
+                    </div>
+                    <h3 className="text-2xl font-bold uppercase w-full text-center">Peg Drop</h3>
+                    <p className="text-gray-400 text-sm text-center mt-2">Plinko Probability Matrix</p>
+                </div>
+            </div>
+        </div>
+    );
+};
+
+
+// ------------ Main App Component ------------
+const App = () => {
+    const [balance, setBalance] = useState(1000);
+    const [lives, setLives] = useState(3);
+    const [activeGame, setActiveGame] = useState(null);
+    const [showBankrupt, setShowBankrupt] = useState(false);
+
+    const rank = getRank(balance);
+
+    // Update Theme CSS Variable
+    useEffect(() => {
+        document.documentElement.style.setProperty('--current-rank-color', rank.color);
+    }, [rank]);
+
+    const updateBalance = (amount) => {
+        setBalance(prev => {
+            const newBal = prev + amount;
+            if (newBal <= 0) {
+                 const newLives = lives - 1;
+                 setLives(newLives);
+                 if (newLives <= 0) {
+                     setShowBankrupt(true);
+                     return 0; // Total Bankruptcy
+                 } else {
+                     alert("Life Lost! You hit $0.");
+                     return 0; // Keep going at $0
+                 }
+            }
+            return newBal;
+        });
+    };
+
+    const handleReset = () => {
+        setBalance(1000);
+        setLives(3);
+        setActiveGame(null);
+        setShowBankrupt(false);
+    };
+
+    return (
+        <GameContext.Provider value={{ balance, updateBalance, lives, rank, setGame: setActiveGame }}>
+             {showBankrupt && <BankruptModal onReset={handleReset} />}
+             <div className="w-full h-full min-h-screen py-10 transition-colors duration-1000" style={{ background: `radial-gradient(circle at top, ${rank.color}15 0%, transparent 60%)`}}>
+                 {activeGame === null && <Hub />}
+                 {activeGame === 'snake' && <SnakeMines />}
+                 {activeGame === 'pegdrop' && <PegDrop />}
+             </div>
+        </GameContext.Provider>
+    );
+};
+
+const root = ReactDOM.createRoot(document.getElementById("root"));
+root.render(<App />);
+
+</script>
+</body>
+</html>
+
